@@ -7,11 +7,12 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, NAME
+from .const import CONF_ENABLE_PANEL, DOMAIN, NAME
 from .coordinator import DomolinkPlanificationCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ async def async_setup_entry(
 
     # Interrupteurs globaux et Portail principal
     async_add_entities([
+        PlanificationPanelSwitch(hass, entry),
         VacationModeSwitch(coordinator, entry),
         GateAutoCloseSwitch(coordinator, entry),
         GateHoldOpenSwitch(coordinator, entry),
@@ -62,6 +64,53 @@ async def async_setup_entry(
 
     _update_entities()
     entry.async_on_unload(coordinator.async_add_listener(_update_entities))
+
+
+class PlanificationPanelSwitch(SwitchEntity):
+    """Interrupteur permettant d'afficher ou masquer le panneau latéral."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:dock-left"
+    _attr_name = "Panneau Barre Latérale"
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self._attr_unique_id = f"{entry.entry_id}_panel_switch"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.entry.options.get(CONF_ENABLE_PANEL, self.entry.data.get(CONF_ENABLE_PANEL, True)))
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._async_set_state(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._async_set_state(False)
+
+    async def _async_set_state(self, enabled: bool) -> None:
+        from . import _async_register_panel, _async_remove_panel
+
+        new_options = dict(self.entry.options)
+        new_options[CONF_ENABLE_PANEL] = enabled
+        self.hass.config_entries.async_update_entry(self.entry, options=new_options)
+
+        if enabled:
+            _async_register_panel(self.hass)
+        else:
+            _async_remove_panel(self.hass)
+
+        self.async_write_ha_state()
+
+    @property
+    def device_info(self) -> dict[str, Any]:
+        return {
+            "identifiers": {(DOMAIN, "hub")},
+            "name": NAME,
+            "manufacturer": "DomoLink",
+            "model": "Planification & Suivi Solaire",
+        }
 
 
 class VacationModeSwitch(CoordinatorEntity[DomolinkPlanificationCoordinator], SwitchEntity):
